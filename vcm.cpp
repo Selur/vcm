@@ -35,6 +35,8 @@ This program is free software: you can redistribute it and/or modify
 #else
 #include <dlfcn.h>
 #include <string>
+// LoadLibrary/GetProcAddress, fopen_s, _mm_malloc, ... for the Unix build
+#include "compat.h"
 #endif
 
 #include <stdlib.h>
@@ -54,6 +56,8 @@ This program is free software: you can redistribute it and/or modify
 #include <VapourSynth4.h>
 #include <VSHelper4.h>
 using namespace vsh;
+
+#include "simd/kernels.h"
 
 // fftwf planning, allocation and plan destruction are not thread safe,
 // so the frequency domain filters serialize them with this mutex.
@@ -119,6 +123,20 @@ static std::mutex g_mutex;
 #include "StepFilter.cpp"
 
 
+// Sets or reports the instruction set of the SIMD kernels for the whole process: SetOpt() returns the set in use.
+static void VS_CC setOptCreate(const VSMap *in, VSMap *out, void *userData, VSCore *core, const VSAPI *vsapi)
+{
+	int err;
+	int opt = int64ToIntS(vsapi->mapGetInt(in, "opt", 0, &err));
+	int isa = err ? vcm::activeOpt() : vcm::setOpt(opt);
+	if (isa < 0)
+	{
+		vsapi->mapSetError(out, "SetOpt: opt must be -1 (auto), 0 (C++), 1 (SSE2), 2 (SSE4.1), 3 (AVX), 4 (AVX2) or 5 (NEON) and be supported by this CPU and build");
+		return;
+	}
+	vsapi->mapSetInt(out, "opt", isa, maReplace);
+}
+
 VS_EXTERNAL_API(void) VapourSynthPluginInit2(VSPlugin *plugin, const VSPLUGINAPI *vspapi)
 {
 	vspapi->configPlugin("in.vcmohan.cm", "vcm", "VapourSynth Plugin by vcmohan", VS_MAKE_VERSION(VCM_VERSION_MAJOR, VCM_VERSION_MINOR), VAPOURSYNTH_API_VERSION, 0, plugin);
@@ -154,5 +172,6 @@ VS_EXTERNAL_API(void) VapourSynthPluginInit2(VSPlugin *plugin, const VSPLUGINAPI
 	vspapi->registerFunction("DeJitter", "clip:vnode;jmax:int:opt;wsyn:int:opt;thresh:float:opt;", "clip:vnode;", dejitterCreate, NULL, plugin);
 	vspapi->registerFunction("Bokeh", "clip:vnode;clipb:vnode;grid:int:opt;thresh:float:opt;rgb:int[]:opt;yuv:int[]:opt;", "clip:vnode;", bokehCreate, NULL, plugin);
 	vspapi->registerFunction("StepFilter", "clip:vnode;add:int:opt;boost:float:opt;segmenthor:int:opt;segmentvert:int:opt;limit:int:opt;", "clip:vnode;", stepfilterCreate, NULL, plugin);
+	vspapi->registerFunction("SetOpt", "opt:int:opt;", "opt:int;", setOptCreate, NULL, plugin);
 	vspapi->registerFunction("Circles", "clip:vnode;xo:int:opt;yo:int:opt;frad:int:opt;cint:int:opt;dots:int:opt;rgb:int[]:opt;dim:float:opt;", "clip:vnode;", circlesCreate, NULL, plugin);
 }

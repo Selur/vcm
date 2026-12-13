@@ -58,6 +58,7 @@ void VeedOut(finc * dp, const int dpitch,
 	{ 
 		offset[i + span2] = i ;
 	}
+	const vcm::TypedKernels<finc> *kernels = vcm::typed(sp);
 	// along horizontal
 	const finc *spp = sp;
 		finc *wpp = wp;
@@ -67,7 +68,10 @@ void VeedOut(finc * dp, const int dpitch,
 	{
 		
 		// leave out left and right border pixels
-		for (int w = span2; w < wd - span2; w ++)
+		int w = span2;
+		if (kernels->veedH)
+			w += kernels->veedH(wpp + span2, spp, kr, span, wd - 2 * span2);
+		for (; w < wd - span2; w ++)
 		{
 			float val = 0;
 
@@ -89,7 +93,29 @@ void VeedOut(finc * dp, const int dpitch,
 		offset[i + span2] = i * wpitch;
 	}	
 
-	for( int w = span2; w < wd - span2; w ++)
+	// vector kernel: row by row; the smoothed value is taken from the first column of the work plane for the whole row
+	int wstart = span2;
+	if (kernels->veedV)
+	{
+		int done = wd;
+		for (int h = span2; h < ht - span2; h ++)
+		{
+			float val = 0;
+
+			for (int i = 0; i < span; i ++)
+			{
+				val += wp[h * wpitch + offset[i]] * kr[i];
+			}
+
+			int n = kernels->veedV(dp + h * dpitch + span2, sp + h * spitch + span2, val, wd - 2 * span2, low, high);
+			if (n < done)
+				done = n;
+		}
+		if (ht - 2 * span2 > 0)
+			wstart += done;
+	}
+
+	for( int w = wstart; w < wd - span2; w ++)
 	{	
 		
 		finc *wpp = wp + span2 * wpitch;

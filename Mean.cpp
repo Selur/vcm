@@ -127,7 +127,20 @@ static void meanInit(const VSMap *in, VSMap *out, void **instanceData, VSCore *c
 
 					for (int h = d->grid / 2; h < ht - d->grid / 2; h++)
 					{
-						for (int w = d->grid / 2; w < wd - d->grid / 2; w++)
+						// whole vectors of the row, the loop below does the rest
+						int wstart = d->grid / 2;
+						if (fi->sampleType == stInteger && nbytes == 1)
+						{
+							if (vcm::kernels()->u8.meanTol)
+								wstart += vcm::kernels()->u8.meanTol(dstp + wstart, srcp + wstart, offsets, noffs, d->tol, wd - 2 * (d->grid / 2));
+						}
+						else if (fi->sampleType == stInteger && nbytes == 2)
+						{
+							if (vcm::kernels()->u16.meanTol)
+								wstart += vcm::kernels()->u16.meanTol((uint16_t*)dstp + wstart, (const uint16_t*)srcp + wstart, offsets, noffs, d->tol, wd - 2 * (d->grid / 2));
+						}
+
+						for (int w = wstart; w < wd - d->grid / 2; w++)
 						{
 							if (fi->sampleType == stInteger)
 							{

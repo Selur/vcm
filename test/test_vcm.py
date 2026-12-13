@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """Functional smoke tests for the vcm VapourSynth plugin.
 
-Usage: python3 test/test_vcm.py [path/to/libvcm.so]
+Usage: python3 test/test_vcm.py [path/to/libvcm.so [namespace]]
 
 Without arguments the plugin is expected to be autoloaded (e.g. from the
-installed wheel). Every public function is called on small synthetic clips
+installed wheel). The namespace argument is for test builds that register
+under another name than vcm. Every public function is called on small synthetic clips
 in several formats; the test checks that the filters run, return clips of
 the expected format and size, actually change the picture where they are
 supposed to, and that unsupported input is rejected with an error instead
-of a crash.
+of a crash. The filters with SIMD kernels are also run with every instruction
+set the CPU supports and must give the same result as the plain C++ code.
 
 Requires the vapoursynth Python module and numpy.
 """
@@ -115,13 +117,13 @@ def expect_error(name, fn):
 def main():
     if len(sys.argv) > 1:
         core.std.LoadPlugin(sys.argv[1])
-    v = core.vcm
+    v = getattr(core, sys.argv[2] if len(sys.argv) > 2 else "vcm")
 
     names = sorted(f for f in dir(v) if not f.startswith("_"))
     expected = ["Amp", "Bokeh", "Circles", "ColorBox", "DeBarrel", "DeJitter", "F1QClean", "F1QLimit",
                 "F1Quiver", "F2QBlur", "F2QBokeh", "F2QCorr", "F2QLimit", "F2QSharp", "F2Quiver", "Fan",
                 "Fisheye", "GBlur", "Grid", "Hist", "Jitter", "MBlur", "Mean", "Median", "Neural",
-                "Pattern", "Reform", "Rotate", "SaltPepper", "StepFilter", "Variance", "Veed"]
+                "Pattern", "Reform", "Rotate", "SaltPepper", "SetOpt", "StepFilter", "Variance", "Veed"]
     check(names == expected, "all %d functions are registered" % len(expected))
 
     for fmt in [vs.YUV444P8, vs.YUV444P16, vs.RGB24, vs.GRAY8, vs.YUV444PS, vs.YUV420P8]:
@@ -188,6 +190,37 @@ def main():
         run("Pattern sine" + tag, lambda: v.Pattern(src, type=4), src)
         run("StepFilter" + tag, lambda: v.StepFilter(src), src, changes=False)
         run("Circles" + tag, lambda: v.Circles(src), src)
+
+    # SIMD kernels: every instruction set the CPU supports must give the same bytes as the C++ code (opt 0)
+    auto = v.SetOpt()
+    check(isinstance(auto, int) and 0 <= auto <= 5, "SetOpt() reports the instruction set in use (%s)" % auto)
+    simd_calls = {
+        "GBlur": lambda c: v.GBlur(c, ksize=7, sd=2.0),
+        "MBlur": lambda c: v.MBlur(c, type=3, x=4),
+        "Mean": lambda c: v.Mean(c, grid=5, tol=0.2),
+        "Median": lambda c: v.Median(c, maxgrid=7, plane=[1, 1, 1]),
+        "Variance": lambda c: v.Variance(c, lx=10, wd=40, ty=10, ht=40, xgrid=5, ygrid=3),
+        "Veed": lambda c: v.Veed(c, str=3, rad=4),
+        "StepFilter": lambda c: v.StepFilter(c, segmenthor=24, segmentvert=16),
+        "StepFilter multiply": lambda c: v.StepFilter(c, add=0, segmenthor=20, segmentvert=0),
+    }
+    simd_clips = [noise_clip(fmt) for fmt in (vs.YUV444P8, vs.YUV444P16, vs.YUV444PS, vs.RGB24, vs.GRAY10)]
+    check(v.SetOpt(opt=0) == 0, "SetOpt(opt=0) selects the C++ code")
+    reference = {name: [to_arrays(fn(c), 2) for c in simd_clips] for name, fn in simd_calls.items()}
+    tiers = []
+    for opt in range(1, 6):
+        try:
+            v.SetOpt(opt=opt)
+        except vs.Error:
+            continue
+        tiers.append(opt)
+        for name, fn in simd_calls.items():
+            same = all(not differs(to_arrays(fn(c), 2), ref) for c, ref in zip(simd_clips, reference[name]))
+            check(same, "%s with opt=%d matches the C++ code" % (name, opt))
+    print("instruction sets tested:", tiers)
+    expect_error("SetOpt(opt=6)", lambda: core.std.BlankClip(length=v.SetOpt(opt=6) + 1))
+    check(v.SetOpt(opt=-1) >= 0, "SetOpt(opt=-1) picks the best instruction set")
+    v.SetOpt(opt=auto)
 
     # DeJitter moves rows that start with dark pixels back to the left edge: a clip whose rows
     # start 6 dark samples late must come back as the original (apart from the blackened row end),

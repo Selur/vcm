@@ -135,10 +135,21 @@ void AdMed ( const finc *fp, finc  *wp, const int pitch,
 	int gsize = mingrid;// will be increased if required as adaptation
 	
 
+	// the vector kernel settles the first (3 x 3) stage and marks the samples that need a larger grid
+	const vcm::TypedKernels<finc> *kernels = vcm::typed(fp);
+	const bool useKernel = kernels->median3 && mingrid == 3 && bwd > 2;
+	uint8_t* flags = useKernel ? (uint8_t*)vsh_aligned_malloc(bwd, 32) : NULL;
+
 	for(int h = mingrid/2 ;	h < bht - mingrid/2; h ++)
 	{
+		int done = 0;
+		if (useKernel)
+			done = kernels->median3(wp + h * pitch + 1, fp + h * pitch + 1, LUT, tolr, min, max, flags, bwd - 2);
+
 		for(int w = mingrid/2; w < bwd - mingrid/2; w ++)
 		{	
+			if (w - 1 < done && !flags[w - 1])
+				continue;
 			finc minmaxmed[] = { max, min, min }; // values will be changed in processing
 			int maxgsize = maxgrid;	// will be modified to possible value					
 
@@ -194,6 +205,8 @@ void AdMed ( const finc *fp, finc  *wp, const int pitch,
 		}	// for int w =
 
 	}	//for h=
+	if (flags)
+		vsh_aligned_free(flags);
 	vsh_aligned_free(tbuf);
 }
 
@@ -232,7 +245,7 @@ static void adaptivemedianInit(const VSMap *in, VSMap *out, void **instanceData,
 
 	if (d->uu != 0 || d->vv != 0)
 	{
-		if ( fi->subSamplingH == 0 || fi->subSamplingW == 0)
+		if ( fi->subSamplingH == 0 && fi->subSamplingW == 0)
 		
 			d->uvLUT = d->LUT;
 		else

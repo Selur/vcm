@@ -323,7 +323,25 @@ static const VSFrame *VS_CC mblurGetFrame(int n, int activationReason, void *ins
 
 			for (int h = y; h < ht - y; h++)
 			{
-				for (int w = x; w < wd - x; w++)
+				// whole vectors of the row, the loop below does the rest
+				int wstart = x;
+				if (fi->sampleType == stInteger && fi->bitsPerSample == 8)
+				{
+					if (vcm::kernels()->u8.meanOffsets)
+						wstart += vcm::kernels()->u8.meanOffsets(dstp + x, srcp + x, offset, count, wd - 2 * x);
+				}
+				else if (fi->sampleType == stInteger)
+				{
+					if (vcm::kernels()->u16.meanOffsets)
+						wstart += vcm::kernels()->u16.meanOffsets((uint16_t*)dstp + x, (const uint16_t*)srcp + x, offset, count, wd - 2 * x);
+				}
+				else if (nbytes == 4)
+				{
+					if (vcm::kernels()->f32.meanOffsets)
+						wstart += vcm::kernels()->f32.meanOffsets((float*)dstp + x, (const float*)srcp + x, offset, count, wd - 2 * x);
+				}
+
+				for (int w = wstart; w < wd - x; w++)
 				{
 
 					if (fi->sampleType == stInteger)

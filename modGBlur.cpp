@@ -80,9 +80,23 @@ template <typename finc>
 void blurPlane ( finc * dptr, float * kern, int ksize, int pitch, int ht, int wd, int * koffset)
 {
 	finc * dp = dptr;
+	const vcm::TypedKernels<finc> *kernels = vcm::typed(dptr);
+	// work space of the row block kernel
+	float * scratch = kernels->gblurH ? (float*) vsh_aligned_malloc <float>( sizeof(float) * 8 * (wd > 0 ? wd : 1), 32) : NULL;
 
 	for ( int h = 0; h < ht; h ++)
 	{
+		if (scratch)
+		{
+			// a block of rows at once, one row per vector lane
+			int rows = kernels->gblurH(dp, pitch, kern, ksize, wd, ht - h, scratch);
+			if (rows > 0)
+			{
+				h += rows - 1;
+				dp += rows * pitch;
+				continue;
+			}
+		}
 		for( int w = 0; w < wd - ksize ; w ++)
 		{
 			float sum = 0.0;
@@ -98,10 +112,28 @@ void blurPlane ( finc * dptr, float * kern, int ksize, int pitch, int ht, int wd
 		dp += pitch;
 	}
 
+	if (scratch)
+		vsh_aligned_free(scratch);
+
 			// blur along height direction
 	int kcenterOffset = ksize / 2 * pitch;
+
+	// vector kernel: row by row, the columns do not depend on each other
+	int wstart = 0;
+	if (kernels->gblurV)
+	{
+		int done = wd;
+		for( int h = 0; h < ht - ksize ; h ++)
+		{
+			int n = kernels->gblurV(dptr + h * pitch, pitch, kern, ksize, wd);
+			if (n < done)
+				done = n;
+		}
+		if (ht - ksize > 0)
+			wstart = done;
+	}
 						
-	for ( int w = 0; w < wd; w ++)
+	for ( int w = wstart; w < wd; w ++)
 	{
 		finc * dp = dptr + w;
 

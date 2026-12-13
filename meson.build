@@ -1,18 +1,22 @@
 project('vcm', 'cpp',
   default_options : ['buildtype=release', 'b_ndebug=if-release', 'cpp_std=c++14'],
   meson_version : '>=0.64.0',
-  version : '1.0.2'
+  version : '1.1.0'
 )
 
 cpp = meson.get_compiler('cpp')
 
-# The plugin is a single translation unit: vcm.cpp includes all filter sources.
-sources = ['vcm.cpp']
+# vcm.cpp includes all filter sources (written against the VapourSynth API); AVSPlugin.cpp runs them under AviSynth+.
+sources = ['vcm.cpp', 'AVSPlugin.cpp', 'simd/cpu.cpp']
+
+# One library for both hosts: VapourSynth (VapourSynthPluginInit2) and AviSynth+ (AvisynthPluginInit3, vendored 3.7.5 headers).
+avisynth_inc = include_directories('include/avisynth')
 
 version_parts = meson.project_version().split('.')
 add_project_arguments(
   '-DVCM_VERSION_MAJOR=' + version_parts[0],
   '-DVCM_VERSION_MINOR=' + version_parts[1],
+  '-DVCM_VERSION="' + meson.project_version() + '"',
   '-DSTATIC_FFTW3',  # link fftw3f directly instead of loading libfftw3f-3.dll at run time
   language : 'cpp')
 
@@ -39,13 +43,41 @@ endif
 
 deps = [vapoursynth_dep, fftw3f_dep]
 
-if host_machine.system() != 'windows'
-  # LoadLibrary/GetProcAddress, fopen_s, _mm_malloc, ... for the Unix build
-  add_project_arguments('-include', 'compat.h', language : 'cpp')
+msvc = cpp.get_argument_syntax() == 'msvc'
+clang_cl = cpp.get_id() == 'clang-cl'
+
+if host_machine.cpu_family().startswith('x86') and not msvc
+  add_project_arguments('-mfpmath=sse', '-msse2', language : 'cpp')
 endif
 
-if host_machine.cpu_family().startswith('x86') and cpp.get_argument_syntax() == 'gcc'
-  add_project_arguments('-mfpmath=sse', '-msse2', language : 'cpp')
+# No FMA contraction: every SIMD tier gives the same results as the C++ code, on every platform.
+if clang_cl
+  add_project_arguments('/clang:-ffp-contract=off', language : 'cpp')
+elif not msvc
+  add_project_arguments('-ffp-contract=off', language : 'cpp')
+endif
+
+# SIMD kernels, each in its own library with its own instruction set flags; selected at run time (simd/cpu.cpp).
+cpu = host_machine.cpu_family()
+simd_libs = []
+if cpu == 'x86_64' or cpu == 'x86'
+  add_project_arguments('-DVCM_X86', language : 'cpp')
+  simd = {
+    'sse2' : {'msvc' : [], 'gcc' : ['-msse2']},
+    'sse41' : {'msvc' : [], 'gcc' : ['-msse4.1']},
+    'avx' : {'msvc' : ['/arch:AVX'], 'gcc' : ['-mavx']},
+    'avx2' : {'msvc' : ['/arch:AVX2'], 'gcc' : ['-mavx2']},
+  }
+  foreach name, s : simd
+    simd_libs += static_library('kernels_' + name, 'simd/kernels_' + name + '.cpp',
+      cpp_args : (msvc and not clang_cl) ? s['msvc'] : s['gcc'],
+      gnu_symbol_visibility : 'hidden',
+      pic : true
+    )
+  endforeach
+elif cpu == 'aarch64'
+  add_project_arguments('-DVCM_NEON', language : 'cpp')
+  sources += 'simd/kernels_neon.cpp'
 endif
 
 # VapourSynth only autoloads *.dylib on macOS, while Meson defaults to *.so for modules.
@@ -68,9 +100,23 @@ endif
 
 shared_module('vcm', sources,
   dependencies : deps,
-  include_directories : include_directories('.'),
+  include_directories : [include_directories('.'), avisynth_inc],
+  link_with : simd_libs,
   install : true,
   install_dir : install_dir,
   gnu_symbol_visibility : 'hidden',
   kwargs : module_kwargs
 )
+
+# Every SIMD tier against plain C++ loops on random planes (meson test); not part of wheel builds.
+if not get_option('python_package')
+  kernel_sources = ['test/kernel_test.cpp', 'simd/cpu.cpp']
+  if cpu == 'aarch64'
+    kernel_sources += 'simd/kernels_neon.cpp'
+  endif
+  kernel_test = executable('kernel_test', kernel_sources,
+    link_with : simd_libs,
+    install : false
+  )
+  test('kernels', kernel_test, timeout : 300)
+endif

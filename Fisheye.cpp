@@ -228,7 +228,11 @@ static const VSFrame* VS_CC fisheyeGetFrame(int n, int activationReason, void* i
 			// get src on which dots will be overlain			
 			dst = vsapi->copyFrame(src, core);
 		else
+		{
 			dst = vsapi->newVideoFrame(fi, dwidth, dheight, src, core);
+			// the samples outside of the remapped area keep the fill colour
+			fillFrameWithColor(dst, fi, d->col, vsapi);
+		}
 
 		dwidth = vsapi->getFrameWidth(dst, 0);
 		dheight = vsapi->getFrameHeight(dst, 0);

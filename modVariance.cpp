@@ -183,11 +183,14 @@ void varianceGrid(finc * dp, const finc * sp, int pitch, float gvarsq,
 {
 	// grid center starting position
 	int offset = (ygrid / 2) * pitch + xgrid / 2;
-	
+	const vcm::TypedKernels<finc> *kernels = vcm::typed(sp);
 
 	for (int h = 0; h < ht - ygrid  ; h ++)
 	{
-		for ( int w = 0; w < wd - xgrid ; w ++)
+		int w = 0;
+		if (kernels->variance)
+			w = kernels->variance(dp, sp, pitch, gvarsq, xgrid, ygrid, wd - xgrid);
+		for ( ; w < wd - xgrid ; w ++)
 		{
 			float gridmean = getMeanVal(sp, pitch, w,  xgrid , 0,  ygrid);
 			float gridvar =  getVarSq(sp, pitch, w,  xgrid, 0,  ygrid, gridmean);
@@ -277,6 +280,9 @@ static const VSFrame *VS_CC varianceGetFrame(int n, int activationReason, void *
 
 			else	// float
 			{
+				// no variance was measured for the chroma planes when uv is off
+				if (p > 0 && fi->colorFamily == cfYUV && ! d->UV)
+					continue;
 				float * dp = (float *) dstp;
 				const float * sp = (float *) srcp;
 
@@ -396,6 +402,7 @@ static void VS_CC varianceCreate(const VSMap *in, VSMap *out, void *userData, VS
 			vsapi->freeNode(d.node);
 			return;
 		}
+		d.UV = temp != 0;
 	}
     
 	

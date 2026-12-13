@@ -264,6 +264,8 @@ static const VSFrame *VS_CC debarrelGetFrame(int n, int activationReason, void *
 		else	// not test. normal processing
 		{
 			dst = vsapi->newVideoFrame(fi, width, height, src, core);
+			// the first row and column are not reached by the four fold symmetric remapping and keep the fill colour
+			fillFrameWithColor(dst, fi, d->col, vsapi);
 
 			for (int plane = 0; plane < fi->numPlanes; plane++)
 			{

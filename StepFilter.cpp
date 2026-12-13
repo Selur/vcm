@@ -152,6 +152,7 @@ void fullProcessStepFilter( finc* dp, const finc* sp, int pitch, float boost,
 	int wd, int ht, finc min, finc max, bool add, bool limit, int segmenthor, int segmentvert)
 {
 	float frameCorr;
+	const vcm::TypedKernels<finc> *kernels = vcm::typed(sp);
 
 	if (segmentvert == 0)
 	{
@@ -175,7 +176,10 @@ void fullProcessStepFilter( finc* dp, const finc* sp, int pitch, float boost,
 				correctLineAmplitude(dp, segmenthor / 2, 
 					factor, min, max, add, limit);
 
-				for (int w = 0; w < wd - segmenthor; w++)
+				int w = 0;
+				if (kernels->stepSegment)
+					w = kernels->stepSegment(dp, sp, segmenthor, frameCorr, min, max, add, limit, wd - segmenthor);
+				for (; w < wd - segmenthor; w++)
 				{
 					getSegLineAverageAndCorrect(dp + w , sp + w ,
 						segmenthor, frameCorr, min, max, add, limit);
@@ -194,10 +198,17 @@ void fullProcessStepFilter( finc* dp, const finc* sp, int pitch, float boost,
 	}
 	else if (segmentvert != 0)
 	{
+		// the average of every line once; each window of segmentvert lines adds them up in the same order
+		std::vector<float> lineAverage(ht > 0 ? ht : 0);
+		for (int h = 0; h < ht; h++)
+			lineAverage[h] = getLineAverage(sp + h * pitch, wd);
+
 		for (int h = 0; h < ht - segmentvert; h++)
 		{
-			frameCorr = getFrameAverage(sp + h * pitch, pitch,
-				boost, segmentvert, wd);
+			float corr = 0.0;
+			for (int i = 0; i < segmentvert; i++)
+				corr += lineAverage[h + i];
+			frameCorr = boost * corr / segmentvert;
 
 			if (segmenthor == 0)
 			{
@@ -214,7 +225,11 @@ void fullProcessStepFilter( finc* dp, const finc* sp, int pitch, float boost,
 				correctLineAmplitude(dp + (h + segmentvert / 2) * pitch, segmenthor / 2,
 					factor, min, max, add, limit);
 				// process 
-				for (int w = 0; w < wd - segmenthor; w++)
+				int w = 0;
+				if (kernels->stepSegment)
+					w = kernels->stepSegment(dp + (h + segmentvert / 2) * pitch, sp + (h + segmentvert / 2) * pitch,
+						segmenthor, frameCorr, min, max, add, limit, wd - segmenthor);
+				for (; w < wd - segmenthor; w++)
 					getSegLineAverageAndCorrect(
 						dp + (h + segmentvert / 2) * pitch + w,
 						sp + (h + segmentvert / 2) * pitch + w,
